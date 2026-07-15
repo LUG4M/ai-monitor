@@ -26,11 +26,25 @@ def _parse_ts(ts: str) -> float:
         return 0.0
 
 
+def _short_model(model) -> str:
+    """'claude-sonnet-5' -> 'sonnet-5'; descarta ids sintéticos."""
+    if not model or model == "<synthetic>":
+        return ""
+    name = str(model)
+    if name.startswith("claude-"):
+        name = name[len("claude-"):]
+    # quita sufijos de fecha tipo -20251001
+    parts = name.rsplit("-", 1)
+    if len(parts) == 2 and parts[1].isdigit() and len(parts[1]) == 8:
+        name = parts[0]
+    return name
+
+
 class ClaudeUsage:
     def __init__(self) -> None:
         self._offsets: dict[str, int] = {}   # ruta -> bytes ya leídos
         self._seen: set[str] = set()          # claves para no contar duplicados
-        self._entries: list[tuple[float, int, int]] = []  # (ts, total, salida)
+        self._entries: list[tuple[float, int, str]] = []  # (ts, total, modelo)
 
     def refresh(self) -> None:
         if not CLAUDE_PROJECTS.is_dir():
@@ -75,11 +89,11 @@ class ClaudeUsage:
                 continue
             self._seen.add(dedupe)
             ts = _parse_ts(rec.get("timestamp", ""))
-            out = usage.get("output_tokens", 0)
-            total = (usage.get("input_tokens", 0) + out
+            total = (usage.get("input_tokens", 0)
+                     + usage.get("output_tokens", 0)
                      + usage.get("cache_creation_input_tokens", 0)
                      + usage.get("cache_read_input_tokens", 0))
-            self._entries.append((ts, total, out))
+            self._entries.append((ts, total, _short_model(msg.get("model"))))
 
     # ---- agregados -------------------------------------------------------
 
@@ -118,16 +132,21 @@ class ClaudeUsage:
                                           microsecond=0).timestamp()
         week = today = 0
         weekly_history: dict[int, int] = {}
-        for ts, tokens, _ in self._entries:
+        models: dict[str, int] = {}
+        for ts, tokens, model in self._entries:
             if ts >= week_ago:
                 week += tokens
             if ts >= midnight:
                 today += tokens
             weekly_history[int(ts // (7 * 86400))] = (
                 weekly_history.get(int(ts // (7 * 86400)), 0) + tokens)
+            if model:
+                models[model] = models.get(model, 0) + tokens
         max_week = max(weekly_history.values(), default=0)
+        top_models = sorted(models.items(), key=lambda kv: -kv[1])[:3]
 
         return {
+            "models": top_models,
             "session_tokens": session_tokens,
             "session_ends": session_ends,
             "max_block": max_block,

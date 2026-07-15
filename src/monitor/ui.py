@@ -94,11 +94,19 @@ class MonitorApp:
         self._section("CLAUDE (plan Pro)")
         self.lbl_session = self._row_label()
         self.bar_session = Bar(self.frame, c, self.bar_w)
-        self.bar_session.canvas.pack(anchor="w", pady=(1, 4))
+        self.bar_session.canvas.pack(anchor="w", pady=(1, 0))
+        self.sub_session = self._row_label(dim=True, tiny=True)
         self.lbl_week = self._row_label()
         self.bar_week = Bar(self.frame, c, self.bar_w)
-        self.bar_week.canvas.pack(anchor="w", pady=(1, 4))
+        self.bar_week.canvas.pack(anchor="w", pady=(1, 0))
+        self.sub_week = self._row_label(dim=True, tiny=True)
         self.lbl_today = self._row_label(dim=True)
+
+        # ---- modelos más usados (según registros de Claude Code)
+        self._section("MODELOS MÁS USADOS")
+        self.model_rows: list[tuple[tk.Label, Bar]] = []
+        self.model_box = tk.Frame(self.frame, bg=c["panel"])
+        self.model_box.pack(fill="x")
 
         # ---- sección Ollama
         self._section("OLLAMA (IA local)")
@@ -125,11 +133,12 @@ class MonitorApp:
         tk.Label(self.frame, text=text, font=self.f_tiny, bg=self.colors["panel"],
                  fg=self.colors["dim"]).pack(anchor="w", pady=(6, 1))
 
-    def _row_label(self, dim: bool = False) -> tk.Label:
-        lbl = tk.Label(self.frame, text="…", font=self.f_small,
+    def _row_label(self, dim: bool = False, tiny: bool = False) -> tk.Label:
+        lbl = tk.Label(self.frame, text="…",
+                       font=self.f_tiny if tiny else self.f_small,
                        bg=self.colors["panel"],
                        fg=self.colors["dim"] if dim else self.colors["fg"])
-        lbl.pack(anchor="w")
+        lbl.pack(anchor="w", pady=(0, 3) if tiny else 0)
         return lbl
 
     # ---- arrastre y menú ---------------------------------------------------
@@ -153,6 +162,15 @@ class MonitorApp:
             themes.add_radiobutton(label=name.capitalize(),
                                    command=lambda n=name: self._set("theme", n))
         m.add_cascade(label="Color", menu=themes)
+
+        bars = tk.Menu(m, tearoff=0, bg=c["panel"], fg=c["fg"])
+        bars.add_radiobutton(label="Según tema",
+                             command=lambda: self._set("bar_color", None))
+        for name, hexcolor in config.BAR_COLORS.items():
+            bars.add_radiobutton(
+                label=name, foreground=hexcolor,
+                command=lambda h=hexcolor: self._set("bar_color", h))
+        m.add_cascade(label="Color de barras", menu=bars)
 
         opac = tk.Menu(m, tearoff=0, bg=c["panel"], fg=c["fg"])
         for a in OPACITIES:
@@ -182,6 +200,8 @@ class MonitorApp:
             self.root.attributes("-alpha", value)
         elif key == "always_on_top":
             self.root.attributes("-topmost", value)
+        elif key == "bar_color":
+            self._paint()  # las barras toman el color en el siguiente pintado
         else:  # tema o tamaño: reconstruir la ventana
             for w in self.root.winfo_children():
                 w.destroy()
@@ -221,36 +241,53 @@ class MonitorApp:
     def _level_color(c: dict, frac: float) -> str:
         return c["err"] if frac > 0.9 else c["warn"] if frac > 0.7 else None
 
+    def _bar_color(self, kind: str) -> str:
+        return self.cfg["bar_color"] or self.colors[kind]
+
     def _paint(self) -> None:
         with self._lock:
             cs, os_ = dict(self._claude_stats), dict(self._ollama_stats)
         c = self.colors
         if cs:
             limit = self.cfg["session_limit_tokens"] or cs["max_block"] or 1
-            frac = cs["session_tokens"] / limit
+            used = cs["session_tokens"]
+            frac = used / limit
             rest = ""
             if cs["session_ends"]:
                 mins = max(0, int((cs["session_ends"] - time.time()) // 60))
                 rest = f" · quedan {mins // 60}h{mins % 60:02d}m"
-            self.lbl_session.configure(
-                text=f"Sesión 5h: {fmt_tokens(cs['session_tokens'])}"
-                     f" ({frac:.0%}){rest}")
-            self.bar_session.set(frac, self._level_color(c, frac) or c["claude"])
+            self.lbl_session.configure(text=f"Sesión 5h ({frac:.0%}){rest}")
+            self.bar_session.set(
+                frac, self._level_color(c, frac) or self._bar_color("claude"))
+            self.sub_session.configure(
+                text=f"{fmt_tokens(used)} usados · faltan "
+                     f"{fmt_tokens(max(0, limit - used))} de {fmt_tokens(limit)}")
 
             wlimit = self.cfg["weekly_limit_tokens"] or cs["max_week"] or 1
-            wfrac = cs["week_tokens"] / wlimit
-            self.lbl_week.configure(
-                text=f"Semana: {fmt_tokens(cs['week_tokens'])} ({wfrac:.0%})")
-            self.bar_week.set(wfrac, self._level_color(c, wfrac) or c["claude"])
+            wused = cs["week_tokens"]
+            wfrac = wused / wlimit
+            self.lbl_week.configure(text=f"Semana ({wfrac:.0%})")
+            self.bar_week.set(
+                wfrac, self._level_color(c, wfrac) or self._bar_color("claude"))
+            self.sub_week.configure(
+                text=f"{fmt_tokens(wused)} usados · faltan "
+                     f"{fmt_tokens(max(0, wlimit - wused))} de {fmt_tokens(wlimit)}")
 
             self.lbl_today.configure(
                 text=f"Hoy: {fmt_tokens(cs['today_tokens'])} tokens"
                      f" · total: {fmt_tokens(cs['total_tokens'])}")
 
+            total_models = sum(t for _, t in cs["models"]) or 1
+            self._sync_rows(
+                self.model_box, self.model_rows,
+                [(f"{name} · {fmt_tokens(tokens)} ({tokens / total_models:.0%})",
+                  tokens / total_models, self._bar_color("claude"))
+                 for name, tokens in cs["models"]])
+
         # Ollama
         if not os_["online"]:
             self.lbl_ollama.configure(text="● Apagado", fg=c["dim"])
-            self._set_ollama_rows([])
+            self._sync_rows(self.ollama_box, self.ollama_rows, [])
             return
         n = len(os_["installed"])
         loaded = os_["loaded"]
@@ -267,29 +304,34 @@ class MonitorApp:
             frac = m["vram"] / gpu_total if gpu_total else 0
             extra = (f" (+{ollama_usage.fmt_bytes(m['ram'])} RAM)"
                      if m["ram"] > 50 * 1024 ** 2 else "")
-            rows.append((f"{m['name']} · VRAM "
+            libre = max(0.0, gpu_total - m["vram"])
+            rows.append((f"{m['name']} · usa "
                          f"{ollama_usage.fmt_bytes(m['vram'])}"
-                         f"/{self.cfg['gpu_total_gb']:.0f} GB"
+                         f" · libre {ollama_usage.fmt_bytes(libre)}"
                          f" ({frac:.0%}){extra}",
-                         frac))
-        self._set_ollama_rows(rows)
+                         frac,
+                         self._level_color(c, frac) or self._bar_color("ollama")))
+        self._sync_rows(self.ollama_box, self.ollama_rows, rows)
 
-    def _set_ollama_rows(self, rows: list[tuple[str, float]]) -> None:
+    def _sync_rows(self, box: tk.Frame,
+                   store: list[tuple[tk.Label, Bar]],
+                   rows: list[tuple[str, float, str]]) -> None:
+        """Crea/elimina filas etiqueta+barra hasta igualar `rows` y las pinta."""
         c = self.colors
-        while len(self.ollama_rows) < len(rows):
-            lbl = tk.Label(self.ollama_box, text="", font=self.f_small,
+        while len(store) < len(rows):
+            lbl = tk.Label(box, text="", font=self.f_small,
                            bg=c["panel"], fg=c["fg"])
             lbl.pack(anchor="w")
-            bar = Bar(self.ollama_box, c, self.bar_w)
+            bar = Bar(box, c, self.bar_w)
             bar.canvas.pack(anchor="w", pady=(1, 4))
-            self.ollama_rows.append((lbl, bar))
-        while len(self.ollama_rows) > len(rows):
-            lbl, bar = self.ollama_rows.pop()
+            store.append((lbl, bar))
+        while len(store) > len(rows):
+            lbl, bar = store.pop()
             lbl.destroy()
             bar.canvas.destroy()
-        for (lbl, bar), (text, frac) in zip(self.ollama_rows, rows):
+        for (lbl, bar), (text, frac, color) in zip(store, rows):
             lbl.configure(text=text)
-            bar.set(frac, self._level_color(c, frac) or c["ollama"])
+            bar.set(frac, color)
 
     # ---- ciclo de vida -------------------------------------------------------
 

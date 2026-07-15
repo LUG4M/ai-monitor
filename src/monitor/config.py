@@ -17,8 +17,20 @@ DEFAULTS = {
     "gpu_total_gb": 4.0,       # VRAM total de la GPU
     "session_limit_tokens": None,   # None = auto (bloque histórico más alto)
     "weekly_limit_tokens": None,    # None = auto
+    "bar_color": None,              # None = colores del tema; o un hex
     "claude_poll_s": 30,
     "ollama_poll_s": 5,
+}
+
+# Colores elegibles para las barras (clic derecho -> Color de barras)
+BAR_COLORS = {
+    "Azul claro": "#7ec8ff",
+    "Azul": "#3d8bfd",
+    "Verde": "#5fd39a",
+    "Naranja": "#f0a35e",
+    "Rosa": "#f286c4",
+    "Morado": "#bb86fc",
+    "Amarillo": "#e6c455",
 }
 
 THEMES = {
