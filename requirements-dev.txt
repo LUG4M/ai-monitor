@@ -1,0 +1,2 @@
+# Solo hace falta para compilar el .exe; la app en sí no tiene dependencias.
+pyinstaller>=6.0
